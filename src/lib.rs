@@ -46,7 +46,7 @@ fn build_version_message(address: SocketAddr, protocol_version: u32) -> NetworkM
     })
 }
 
-fn version_msg(read_stream: TcpStream) {
+fn read_version_msg(read_stream: TcpStream) {
     // handle headers request. 
     let mut stream_reader = BufReader::new(read_stream);
     let msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
@@ -66,7 +66,7 @@ pub fn ping_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // send ping 
             let nonce: u64 = bitcoin::secp256k1::rand::thread_rng().r#gen();
@@ -103,7 +103,7 @@ pub fn verack_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // send verack
             let verack = NetworkMessage::Verack;
@@ -139,7 +139,7 @@ pub fn header_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // send header request 
             let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
@@ -184,7 +184,7 @@ pub fn block_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // send header request 
             let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
@@ -233,7 +233,7 @@ pub fn inv_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // send inv request 
             let hash = Hash::all_zeros();
@@ -271,7 +271,7 @@ pub fn version_message_listener() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
         };
     });
 
@@ -295,7 +295,7 @@ pub fn handshake_listener() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // write handshake respone
             let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
@@ -372,7 +372,7 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // write handshake respone
             let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
@@ -430,7 +430,7 @@ pub fn handshake_wtxid_listener() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((mut socket, _)) = listener.accept() {
-            version_msg(socket.try_clone().unwrap());
+            read_version_msg(socket.try_clone().unwrap());
 
             // write handshake respone
             let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
