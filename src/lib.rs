@@ -23,6 +23,13 @@ const WTXID_RELAY_VERSION: u32 = 70016;
 
 /// TODO rename function _handler instead of _listener
 
+fn assert_response_error(read_stream: &TcpStream) {
+    // read reply (should disconnect since no handshake proceeded). 
+    let mut stream_reader = BufReader::new(read_stream);
+    let msg = RawNetworkMessage::consensus_decode(&mut stream_reader);
+    assert!(msg.is_err());
+}
+
 fn build_version_message(address: SocketAddr, protocol_version: u32) -> NetworkMessage {
     let my_address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0);
     let services = p2p::ServiceFlags::NETWORK;
@@ -46,8 +53,26 @@ fn build_version_message(address: SocketAddr, protocol_version: u32) -> NetworkM
     })
 }
 
-fn read_version_msg(read_stream: TcpStream) {
-    // handle headers request. 
+fn read_addr_v2(read_stream: TcpStream) {
+    let mut stream_reader = BufReader::new(read_stream);
+    let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
+    match net_msg.payload() {
+        NetworkMessage::SendAddrV2=> {},
+        _ => panic!("expected SendAddrV2 msg"),
+    }
+}
+
+fn read_verack(read_stream: TcpStream) {
+    let mut stream_reader = BufReader::new(read_stream);
+    let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
+
+    match net_msg.payload() {
+        NetworkMessage::Verack => {},
+        _ => panic!("expected verack message"),
+    }
+}
+
+fn read_version(read_stream: TcpStream) {
     let mut stream_reader = BufReader::new(read_stream);
     let msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
 
@@ -57,7 +82,74 @@ fn read_version_msg(read_stream: TcpStream) {
     }
 }
 
-fn write_version_msg(mut socket: &TcpStream, version: u32) {
+fn read_wtxid(read_stream: TcpStream) {
+    // read client wtxid 
+    let mut stream_reader = BufReader::new(read_stream);
+    let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
+    match net_msg.payload() {
+        NetworkMessage::WtxidRelay => {},
+        _ => panic!("expected WtxidRelay msg"),
+    }
+}
+
+fn write_block_request(mut socket: &TcpStream) {
+    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+    let header = Header {
+        version: Version::TWO,
+        prev_blockhash: genesis_block_hash,
+        merkle_root: TxMerkleNode::all_zeros(),
+        time: 0,
+        bits: CompactTarget::default(),
+        nonce: 0,
+    };
+
+    // send block request 
+    let block = Block {
+        header,
+        txdata: vec![]
+    };
+    let block_msg = NetworkMessage::Block(block);
+    let raw_block_msg = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        block_msg
+    );
+
+    let _ = socket.write_all(encode::serialize(&raw_block_msg).as_slice());
+}
+
+fn write_header_request(mut socket: &TcpStream) {
+    // send header request 
+    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+    let header = Header {
+        version: Version::TWO,
+        prev_blockhash: genesis_block_hash,
+        merkle_root: TxMerkleNode::all_zeros(),
+        time: 0,
+        bits: CompactTarget::default(),
+        nonce: 0,
+    };
+    let header_msg = NetworkMessage::Headers(vec![header]);
+    let raw_header_msg = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        header_msg,
+    );
+    let _ = socket.write_all(encode::serialize(&raw_header_msg).as_slice());
+}
+
+fn write_inv_request(mut socket: &TcpStream) {
+    // send inv request 
+    let hash = Hash::all_zeros();
+    let inv = Inventory::Block(hash); 
+    let inv_msg = NetworkMessage::Inv(vec![inv]);
+    let raw_inv_msg = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        inv_msg
+    );
+
+    let _ = socket.write_all(encode::serialize(&raw_inv_msg).as_slice());
+}
+
+fn write_version(mut socket: &TcpStream, version: u32) {
     // write handshake respone
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
     let version_message = build_version_message(address, version);
@@ -66,6 +158,25 @@ fn write_version_msg(mut socket: &TcpStream, version: u32) {
     let _ = socket.write_all(encode::serialize(&hand_shake_response).as_slice());
 }
 
+fn write_verack(mut socket: &TcpStream) {
+     //reply to client with verack completing handshake.
+    let verack = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        NetworkMessage::Verack,
+    );
+    let _ = socket.write_all(encode::serialize(&verack).as_slice());
+}
+
+fn write_ping(mut socket: &TcpStream) {
+    // send ping 
+    let nonce: u64 = bitcoin::secp256k1::rand::thread_rng().r#gen();
+    let ping = NetworkMessage::Ping(nonce);
+    let ping_msg = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        ping,
+    );
+    let _ = socket.write_all(encode::serialize(&ping_msg).as_slice());
+}
 
 /// TOOO add doc comments
 pub fn ping_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
@@ -75,30 +186,12 @@ pub fn ping_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_ping(&socket);
 
-            // send ping 
-            let nonce: u64 = bitcoin::secp256k1::rand::thread_rng().r#gen();
-            let ping = NetworkMessage::Ping(nonce);
-            let ping_msg = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                ping,
-            );
-            let _ = socket.write_all(encode::serialize(&ping_msg).as_slice());
-
-            // read reply (should disconnect since no handshake proceeded). 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader);
-
-            if net_msg.is_ok() {
-                panic!("epected error when there was none");
-            }
-        } else {
-            println!("error starting socket listener");
+            assert_response_error(&socket.try_clone().unwrap());
         }
-
     });
 
     (socket, handle)
@@ -112,29 +205,12 @@ pub fn verack_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_verack(&socket);
 
-            // send verack
-            let verack = NetworkMessage::Verack;
-            let verack_msg = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                verack,
-            );
-            let _ = socket.write_all(encode::serialize(&verack_msg).as_slice());
-
-            // read reply (should disconnect since no handshake proceeded). 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader);
-
-            if net_msg.is_ok() {
-                panic!("epected error when there was none");
-            }
-        } else {
-            println!("error starting socket listener");
+            assert_response_error(&socket.try_clone().unwrap());
         }
-
     });
 
     (socket, handle)
@@ -148,38 +224,12 @@ pub fn header_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_header_request(&socket);
 
-            // send header request 
-            let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
-            let header = Header {
-                version: Version::TWO,
-                prev_blockhash: genesis_block_hash,
-                merkle_root: TxMerkleNode::all_zeros(),
-                time: 0,
-                bits: CompactTarget::default(),
-                nonce: 0,
-            };
-            let header_msg = NetworkMessage::Headers(vec![header]);
-            let raw_header_msg = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                header_msg,
-            );
-            let _ = socket.write_all(encode::serialize(&raw_header_msg).as_slice());
-
-            // read reply (should disconnect since no handshake proceeded). 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader);
-
-            if net_msg.is_ok() {
-                panic!("epected error when there was none");
-            }
-        } else {
-            println!("error starting socket listener");
+            assert_response_error(&socket.try_clone().unwrap());
         }
-
     });
 
     (socket, handle)
@@ -193,41 +243,11 @@ pub fn block_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_block_request(&socket);
 
-            // send header request 
-            let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
-            let header = Header {
-                version: Version::TWO,
-                prev_blockhash: genesis_block_hash,
-                merkle_root: TxMerkleNode::all_zeros(),
-                time: 0,
-                bits: CompactTarget::default(),
-                nonce: 0,
-            };
-
-            // send block request 
-            let block = Block {
-                header,
-                txdata: vec![]
-            };
-            let block_msg = NetworkMessage::Block(block);
-            let raw_block_msg = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                block_msg
-            );
-
-            let _ = socket.write_all(encode::serialize(&raw_block_msg).as_slice());
-
-            // read reply (should disconnect since no handshake proceeded). 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader);
-
-            if net_msg.is_ok() {
-                panic!("epected error when there was none");
-            }
+            assert_response_error(&socket.try_clone().unwrap());
         }
     });
 
@@ -242,28 +262,11 @@ pub fn inv_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_inv_request(&socket);
 
-            // send inv request 
-            let hash = Hash::all_zeros();
-            let inv = Inventory::Block(hash); 
-            let inv_msg = NetworkMessage::Inv(vec![inv]);
-            let raw_inv_msg = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                inv_msg
-            );
-
-            let _ = socket.write_all(encode::serialize(&raw_inv_msg).as_slice());
-
-            // read reply (should disconnect since no handshake proceeded). 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader);
-
-            if net_msg.is_ok() {
-                panic!("epected error when there was none");
-            }
+            assert_response_error(&socket.try_clone().unwrap());
         }
     });
 
@@ -281,7 +284,7 @@ pub fn version_message_listener() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
+            read_version(socket.try_clone().unwrap());
         };
     });
 
@@ -304,26 +307,11 @@ pub fn handshake_listener() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
-            write_version_msg(&socket, INVALID_CB_NO_BAN_VERSION);
-
-            // read client verack 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
-
-            match net_msg.payload() {
-                NetworkMessage::Verack => {},
-                _ => panic!("expected verack message"),
-            }
-
-            // reply to client with verack completing handshake.
-            let verack = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                NetworkMessage::Verack,
-            );
-            let _ = socket.write_all(encode::serialize(&verack).as_slice());
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_version(&socket, INVALID_CB_NO_BAN_VERSION);
+            read_verack(socket.try_clone().unwrap());
+            write_verack(&socket);
         }
     });
 
@@ -375,38 +363,11 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
     panic::set_hook(Box::new(|_| {}));
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
-            write_version_msg(&socket, INVALID_CB_NO_BAN_VERSION);
-
-            // write handshake respone
-            let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
-            let version_message = build_version_message(address, INVALID_CB_NO_BAN_VERSION);
-            let network = Network::Signet;
-            let hand_shake_response = RawNetworkMessage::new(network.magic(), version_message);
-            let _ = socket.write_all(encode::serialize(&hand_shake_response).as_slice());
-
-            // read client verack 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
-            match net_msg.payload() {
-                NetworkMessage::Verack => {},
-                _ => panic!("expected verack message"),
-            }
-
-            // reply to client with verack completing handshake.
-            let verack = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                NetworkMessage::Verack,
-            );
-            let _ = socket.write_all(encode::serialize(&verack).as_slice());
-
-            //match net_msg.payload() {
-                //NetworkMessage::Pong(_) => {},
-                //_ => panic!("expected pong"),
-            //}
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_version(&socket, INVALID_CB_NO_BAN_VERSION);
+            read_verack(socket.try_clone().unwrap());
+            write_verack(&socket);
         }
     });
 
@@ -434,43 +395,13 @@ pub fn handshake_wtxid_listener() -> (SocketAddr, JoinHandle<()>) {
     let socket = listener.local_addr().unwrap();
 
     let handle = thread::spawn(move || {
-        if let Ok((mut socket, _)) = listener.accept() {
-            read_version_msg(socket.try_clone().unwrap());
-            write_version_msg(&socket, WTXID_RELAY_VERSION);
-
-            // read client wtxid 
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
-            match net_msg.payload() {
-                NetworkMessage::WtxidRelay => {},
-                _ => panic!("expected WtxidRelay msg"),
-            }
-
-            // read client send addr v2
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
-            match net_msg.payload() {
-                NetworkMessage::SendAddrV2=> {},
-                _ => panic!("expected SendAddrV2 msg"),
-            }
-
-             //reply to client with verack completing handshake.
-            let verack = RawNetworkMessage::new(
-                bitcoin::Network::Signet.magic(),
-                NetworkMessage::Verack,
-            );
-            let _ = socket.write_all(encode::serialize(&verack).as_slice());
-
-            // read client verack
-            let read_stream = socket.try_clone().unwrap();
-            let mut stream_reader = BufReader::new(read_stream);
-            let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
-            match net_msg.payload() {
-                NetworkMessage::Verack => {},
-                _ => panic!("expected Verck msg"),
-            }
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_version(&socket, WTXID_RELAY_VERSION);
+            read_wtxid(socket.try_clone().unwrap());
+            read_addr_v2(socket.try_clone().unwrap());
+            write_verack(&socket);
+            read_verack(socket.try_clone().unwrap());
         }
     });
 
