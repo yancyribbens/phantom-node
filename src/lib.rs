@@ -5,16 +5,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::thread::JoinHandle;
 
 use bitcoin::{BlockHash, Network};
+use bitcoin::hashes::Hash;
 use bitcoin::pow::{CompactTarget}; 
 use bitcoin::blockdata::block::{Block, Header, TxMerkleNode, Version}; 
 use bitcoin::consensus::{encode, Decodable};
 use bitcoin::secp256k1::rand::Rng;
-use bitcoin::p2p::message::{NetworkMessage, RawNetworkMessage};
 use bitcoin::p2p::{self, address, message_network};
+use bitcoin::p2p::message::{NetworkMessage, RawNetworkMessage};
+use bitcoin::p2p::message_blockdata::{GetHeadersMessage, Inventory};
 
-use bitcoin::hashes::Hash;
-
-use bitcoin::p2p::message_blockdata::Inventory;
 
 const GENESIS_BLOCKHASH: &str = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6";
 
@@ -60,6 +59,14 @@ fn read_addr_v2(read_stream: TcpStream) {
         NetworkMessage::SendAddrV2=> {},
         _ => panic!("expected SendAddrV2 msg"),
     }
+}
+
+fn read_get_data(read_stream: TcpStream) {
+    // read the block
+}
+
+fn read_headers(read_stream: TcpStream) {
+    // write the genesis header to start IBD
 }
 
 fn read_verack(read_stream: TcpStream) {
@@ -115,6 +122,10 @@ fn write_block_request(mut socket: &TcpStream) {
     );
 
     let _ = socket.write_all(encode::serialize(&raw_block_msg).as_slice());
+}
+
+fn write_get_data(mut socket: &TcpStream) {
+    // request blocks starting from genesis
 }
 
 fn write_header_request(mut socket: &TcpStream) {
@@ -176,6 +187,24 @@ fn write_ping(mut socket: &TcpStream) {
         ping,
     );
     let _ = socket.write_all(encode::serialize(&ping_msg).as_slice());
+}
+
+fn write_get_headers(mut socket: &TcpStream) {
+    let stop_hash: BlockHash = BlockHash::from_slice(&[0; 32]).unwrap();
+    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+
+    let get_headers_msg = GetHeadersMessage {
+        version: INVALID_CB_NO_BAN_VERSION,
+        locator_hashes: vec![genesis_block_hash],
+        stop_hash,
+    };
+
+    let get_headers_msg = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        NetworkMessage::GetHeaders(get_headers_msg),
+    );
+
+    let _ = socket.write_all(encode::serialize(&get_headers_msg).as_slice());
 }
 
 /// TOOO add doc comments
@@ -364,10 +393,16 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
 
     let handle = thread::spawn(move || {
         if let Ok((socket, _)) = listener.accept() {
+            // handshake
             read_version(socket.try_clone().unwrap());
             write_version(&socket, INVALID_CB_NO_BAN_VERSION);
             read_verack(socket.try_clone().unwrap());
             write_verack(&socket);
+
+            write_get_headers(&socket);
+            //read_headers(socket.try_clone().unwrap());
+            //write_get_data(&socket);
+            //read_get_data(socket.try_clone().unwrap());
         }
     });
 
