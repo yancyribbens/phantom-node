@@ -66,7 +66,21 @@ fn read_get_data(read_stream: TcpStream) {
 }
 
 fn read_headers(read_stream: TcpStream) {
-    // write the genesis header to start IBD
+    let mut stream_reader = BufReader::new(read_stream);
+    let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
+
+    let stop_hash: BlockHash = BlockHash::from_slice(&[0; 32]).unwrap();
+    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+    let expected_msg = GetHeadersMessage {
+        version: INVALID_CB_NO_BAN_VERSION,
+        locator_hashes: vec![genesis_block_hash],
+        stop_hash,
+    };
+
+    match net_msg.payload() {
+        NetworkMessage::GetHeaders(msg) => { assert_eq!(msg, &expected_msg) },
+        _ => panic!("expected headers message"),
+    }
 }
 
 fn read_verack(read_stream: TcpStream) {
@@ -399,8 +413,8 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
             read_verack(socket.try_clone().unwrap());
             write_verack(&socket);
 
-            write_get_headers(&socket);
-            //read_headers(socket.try_clone().unwrap());
+            read_headers(socket.try_clone().unwrap());
+            //write_get_headers(&socket);
             //write_get_data(&socket);
             //read_get_data(socket.try_clone().unwrap());
         }
