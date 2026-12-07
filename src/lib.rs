@@ -14,13 +14,10 @@ use bitcoin::p2p::{self, address, message_network};
 use bitcoin::p2p::message::{NetworkMessage, RawNetworkMessage};
 use bitcoin::p2p::message_blockdata::{GetHeadersMessage, Inventory};
 
-
 const GENESIS_BLOCKHASH: &str = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6";
 
 const INVALID_CB_NO_BAN_VERSION: u32 = 70015;
 const WTXID_RELAY_VERSION: u32 = 70016;
-
-/// TODO rename function _handler instead of _listener
 
 fn assert_response_error(read_stream: &TcpStream) {
     // read reply (should disconnect since no handshake proceeded). 
@@ -58,6 +55,32 @@ fn read_addr_v2(read_stream: TcpStream) {
     match net_msg.payload() {
         NetworkMessage::SendAddrV2=> {},
         _ => panic!("expected SendAddrV2 msg"),
+    }
+}
+
+fn read_get_data(read_stream: TcpStream) {
+    let mut stream_reader = BufReader::new(read_stream);
+    let msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
+
+    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+    let header = Header {
+        version: Version::TWO,
+        prev_blockhash: genesis_block_hash,
+        merkle_root: TxMerkleNode::all_zeros(),
+        time: 0,
+        bits: CompactTarget::default(),
+        nonce: 0,
+    };
+    let headers = vec![header];
+
+    let hashes: Vec<BlockHash> =
+        headers.iter().map(|h| h.block_hash()).collect();
+    let expected_msg: Vec<Inventory> =
+        hashes.iter().map(|h| Inventory::Block(*h)).collect();
+
+    match msg.payload() {
+        NetworkMessage::GetData(msg) => { assert_eq!(msg, &expected_msg) },
+        _ => panic!("expected get data message"),
     }
 }
 
@@ -100,7 +123,6 @@ fn read_version(read_stream: TcpStream) {
 }
 
 fn read_wtxid(read_stream: TcpStream) {
-    // read client wtxid 
     let mut stream_reader = BufReader::new(read_stream);
     let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
     match net_msg.payload() {
@@ -120,7 +142,6 @@ fn write_block_message(mut socket: &TcpStream) {
         nonce: 0,
     };
 
-    // send block request 
     let block = Block {
         header,
         txdata: vec![]
@@ -135,22 +156,8 @@ fn write_block_message(mut socket: &TcpStream) {
     let _ = socket.write_all(encode::serialize(&raw_block_msg).as_slice());
 }
 
-//fn write_get_data(mut socket: &TcpStream) {
-    // request blocks starting from genesis
-//}
-
-fn write_header_request(mut socket: &TcpStream) {
-    // send header request 
-    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
-    let header = Header {
-        version: Version::TWO,
-        prev_blockhash: genesis_block_hash,
-        merkle_root: TxMerkleNode::all_zeros(),
-        time: 0,
-        bits: CompactTarget::default(),
-        nonce: 0,
-    };
-    let header_msg = NetworkMessage::Headers(vec![header]);
+fn write_header_message(mut socket: &TcpStream, headers: Vec<Header>) {
+    let header_msg = NetworkMessage::Headers(headers);
     let raw_header_msg = RawNetworkMessage::new(
         bitcoin::Network::Signet.magic(),
         header_msg,
@@ -159,7 +166,6 @@ fn write_header_request(mut socket: &TcpStream) {
 }
 
 fn write_inv_request(mut socket: &TcpStream) {
-    // send inv request 
     let hash = Hash::all_zeros();
     let inv = Inventory::Block(hash); 
     let inv_msg = NetworkMessage::Inv(vec![inv]);
@@ -171,26 +177,7 @@ fn write_inv_request(mut socket: &TcpStream) {
     let _ = socket.write_all(encode::serialize(&raw_inv_msg).as_slice());
 }
 
-fn write_version(mut socket: &TcpStream, version: u32) {
-    // write handshake respone
-    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
-    let version_message = build_version_message(address, version);
-    let network = Network::Signet;
-    let hand_shake_response = RawNetworkMessage::new(network.magic(), version_message);
-    let _ = socket.write_all(encode::serialize(&hand_shake_response).as_slice());
-}
-
-fn write_verack(mut socket: &TcpStream) {
-     //reply to client with verack completing handshake.
-    let verack = RawNetworkMessage::new(
-        bitcoin::Network::Signet.magic(),
-        NetworkMessage::Verack,
-    );
-    let _ = socket.write_all(encode::serialize(&verack).as_slice());
-}
-
 fn write_ping(mut socket: &TcpStream) {
-    // send ping 
     let nonce: u64 = bitcoin::secp256k1::rand::thread_rng().r#gen();
     let ping = NetworkMessage::Ping(nonce);
     let ping_msg = RawNetworkMessage::new(
@@ -200,9 +187,24 @@ fn write_ping(mut socket: &TcpStream) {
     let _ = socket.write_all(encode::serialize(&ping_msg).as_slice());
 }
 
-/// TOOO add doc comments
+fn write_verack(mut socket: &TcpStream) {
+    let verack = RawNetworkMessage::new(
+        bitcoin::Network::Signet.magic(),
+        NetworkMessage::Verack,
+    );
+    let _ = socket.write_all(encode::serialize(&verack).as_slice());
+}
+
+fn write_version(mut socket: &TcpStream, version: u32) {
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 0);
+    let version_message = build_version_message(address, version);
+    let network = Network::Signet;
+    let hand_shake_response = RawNetworkMessage::new(network.magic(), version_message);
+    let _ = socket.write_all(encode::serialize(&hand_shake_response).as_slice());
+}
+
+/// Tests error case where a ping message is sent prior to a handshake being performed.
 pub fn ping_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -219,9 +221,8 @@ pub fn ping_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// TOOO add doc comments
+/// Tests error case where a verack message is sent prior to a handshake being performed.
 pub fn verack_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -238,9 +239,8 @@ pub fn verack_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// TOOO add doc comments
+/// Tests error case where a header message is sent prior to a handshake being performed.
 pub fn header_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -248,7 +248,7 @@ pub fn header_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     let handle = thread::spawn(move || {
         if let Ok((socket, _)) = listener.accept() {
             read_version(socket.try_clone().unwrap());
-            write_header_request(&socket);
+            write_header_message(&socket, vec![]);
 
             assert_response_error(&socket.try_clone().unwrap());
         }
@@ -257,9 +257,8 @@ pub fn header_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// TODO add doc comments
+/// Tests error case where a block message is sent prior to a handshake being performed.
 pub fn block_message_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -276,9 +275,8 @@ pub fn block_message_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// TODO add doc comments
+/// Tests error case where an inv message is sent prior to a handshake being performed.
 pub fn inv_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -295,12 +293,8 @@ pub fn inv_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// TODO add doc comments
-pub fn version_message_listener() -> (SocketAddr, JoinHandle<()>) {
-    // * -> node spins up beginning with version message.
-    // * <- phantom node reads version message (assert version rcvd).
-
-    // Bind to port 0 for a random available port
+/// Simply listens to the first message asserting it's a Version Message.
+pub fn version_message_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
 
@@ -313,17 +307,8 @@ pub fn version_message_listener() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// Listen for a P2P handshake using protocol version 70015.
-///
-/// node spins up beginning with version message 70015. ->
-///     * phantom node reads version message (assert version).
-///     <- phantom node sends version message of its own.
-/// node reads phantom's version message 70015. *
-/// node responds with a verack. ->
-///     * phantom node reads verack (assert verack rcvd).
-///     <- phantom node finish's handshake with it's own verack message. 
-pub fn handshake_listener() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
+/// Handles P2P handshake using protocol version 70015.
+pub fn handshake_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -340,46 +325,16 @@ pub fn handshake_listener() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// TODO finish implentation
+/// Handles initial block download scenario.
 ///
-/// Currently this will finish the handshake where it recieves the client verack
-/// sending it's own verack.
-///
-/// The connecting host sends it's last hash.  For IBD this is the genesis block
-/// that is sent via GetHeaders
-/// 
-/// 1) assert next message is GetHeaders and that the headers contains the genesis blockhash
-/// 2) send response of the secound hash header.
-/// 3) assert host sends GetData requesting the secound block.
-/// 4) send a block which is block 1 (next block after block 0 genesis block).
-/// 5) handle next GetHeaders request and assert it contains block 1
-/// 6) retrun empty result, this should inform the client it's up to date
-///
-/// TODO add doc comments
-// expected workflow:
-// --- handshake ---
-// 1) Send a version message to host
-//    // TODO the height should be sent instead of always zero.
-// 2) Handle response from version message
-// 3) Send Verack in respons to version message
-// 4) Handle Verack message from host
-//  --- ibd ---
-// 5) Lookup the last hash received with HashTracker and send that to host
-//    // TODO the locator should be a list of hashes.  Currently only sending
-//    the first hash is fine when starting from zero, but, if a fork happend
-//    this causes the host to start transmitting again from the beginning.
-// 6) Send GetHeadersMessage with last hash (for IBD this will be the genesis block)
-// 7) Handle the Headers respons from host.  If the headers response is empty then we are up to
-//    date.  If it is not, then push headers into queue
-// 8) Send GetData with the list of headers from (7) which will be in 2k size chunks
-// 9) Handle the reply from GetData which is a Block corresponding to each hash header sent in (8)
-//    Remove the header from the queue created in (7) until there is none left, then send a
-//    getheader with the last one recieved
-//  10) repeat step (7) - Handle Headers adding them to queue
-//  11) repeat step (8) - Send GetData
-//  12) repeat until the reply to GetHeadersMessage is empty set meaning sync is complete.
+/// Performs a handshake, then performs a blocks first IBD.  That is, the requesting client sends
+/// the header it lasts knows about.  In the case of IBD, the client will send the Genesis block
+/// to this phantom-node handler.  In a real IBD, 2k headers would be sent to the node, however
+/// this simpler tester only sends 1 header which uses the genesis block as the prev_blockhash.
+/// The client then turns around and requests that block from phantom-node.  The client is served
+/// that block, and when the client asks for the next, and empty array is sent signifying it is
+/// all caught up in this test scenario.
 pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
     panic::set_hook(Box::new(|_| {}));
@@ -393,12 +348,26 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
             write_verack(&socket);
 
             read_headers(socket.try_clone().unwrap(), GENESIS_BLOCKHASH.parse().unwrap());
+
+            // the first header - note that the genesis block hash is the prev_blockhash. 
+            let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+            let first_header = Header {
+                version: Version::TWO,
+                prev_blockhash: genesis_block_hash,
+                merkle_root: TxMerkleNode::all_zeros(),
+                time: 0,
+                bits: CompactTarget::default(),
+                nonce: 0,
+            };
+
+            write_header_message(&socket, vec![first_header]);
+            read_get_data(socket.try_clone().unwrap());
             write_block_message(&socket);
 
             let next_hash = "240e8d0a18af05060f7a2ad6c70c4ac97f7b997a256a5949281d863963b7e4d7";
             read_headers(socket.try_clone().unwrap(), next_hash.parse().unwrap());
 
-            write_block_message(&socket);
+            write_header_message(&socket, vec![]);
         }
     });
 
@@ -406,22 +375,8 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
 }
 
 
-/// Listen for a P2P handshake using protocol version 70016.
-
-/// node spins up sending version message 70016. ->
-///     * phantom node reads version message (assert version).
-///     <- phantom node sends version message of its own.
-/// node reads phantom's version message 70016. *
-/// node sends WtxidRelay message. ->
-///     phantom node reads WtxidRelay (assert). *
-/// node sends SendAddrV2, ->
-///     phantom node reads SendAddrV2 (assert). *
-///     phantom node sends Verack. ->
-/// node reads verack *
-/// node sends it's own verack ->
-///     * phanom node reads verack (assert)
-pub fn handshake_wtxid_listener() -> (SocketAddr, JoinHandle<()>) {
-    // Bind to port 0 for a random available port
+/// Performs P2P handshake using protocol version 70016.
+pub fn handshake_wtxid_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
 
