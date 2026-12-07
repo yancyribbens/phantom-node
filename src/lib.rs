@@ -61,16 +61,12 @@ fn read_addr_v2(read_stream: TcpStream) {
     }
 }
 
-fn read_get_data(read_stream: TcpStream) {
-    // read the block
-}
-
-fn read_headers(read_stream: TcpStream) {
+fn read_headers(read_stream: TcpStream, block_hash: BlockHash) {
     let mut stream_reader = BufReader::new(read_stream);
     let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
 
     let stop_hash: BlockHash = BlockHash::from_slice(&[0; 32]).unwrap();
-    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+    let genesis_block_hash: BlockHash = block_hash;
     let expected_msg = GetHeadersMessage {
         version: INVALID_CB_NO_BAN_VERSION,
         locator_hashes: vec![genesis_block_hash],
@@ -113,7 +109,7 @@ fn read_wtxid(read_stream: TcpStream) {
     }
 }
 
-fn write_block_request(mut socket: &TcpStream) {
+fn write_block_message(mut socket: &TcpStream) {
     let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
     let header = Header {
         version: Version::TWO,
@@ -129,6 +125,7 @@ fn write_block_request(mut socket: &TcpStream) {
         header,
         txdata: vec![]
     };
+    println!("block hash {:?}", block.block_hash());
     let block_msg = NetworkMessage::Block(block);
     let raw_block_msg = RawNetworkMessage::new(
         bitcoin::Network::Signet.magic(),
@@ -138,9 +135,9 @@ fn write_block_request(mut socket: &TcpStream) {
     let _ = socket.write_all(encode::serialize(&raw_block_msg).as_slice());
 }
 
-fn write_get_data(mut socket: &TcpStream) {
+//fn write_get_data(mut socket: &TcpStream) {
     // request blocks starting from genesis
-}
+//}
 
 fn write_header_request(mut socket: &TcpStream) {
     // send header request 
@@ -203,24 +200,6 @@ fn write_ping(mut socket: &TcpStream) {
     let _ = socket.write_all(encode::serialize(&ping_msg).as_slice());
 }
 
-fn write_get_headers(mut socket: &TcpStream) {
-    let stop_hash: BlockHash = BlockHash::from_slice(&[0; 32]).unwrap();
-    let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
-
-    let get_headers_msg = GetHeadersMessage {
-        version: INVALID_CB_NO_BAN_VERSION,
-        locator_hashes: vec![genesis_block_hash],
-        stop_hash,
-    };
-
-    let get_headers_msg = RawNetworkMessage::new(
-        bitcoin::Network::Signet.magic(),
-        NetworkMessage::GetHeaders(get_headers_msg),
-    );
-
-    let _ = socket.write_all(encode::serialize(&get_headers_msg).as_slice());
-}
-
 /// TOOO add doc comments
 pub fn ping_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     // Bind to port 0 for a random available port
@@ -279,7 +258,7 @@ pub fn header_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
 }
 
 /// TODO add doc comments
-pub fn block_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
+pub fn block_message_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     // Bind to port 0 for a random available port
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
@@ -288,7 +267,7 @@ pub fn block_request_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     let handle = thread::spawn(move || {
         if let Ok((socket, _)) = listener.accept() {
             read_version(socket.try_clone().unwrap());
-            write_block_request(&socket);
+            write_block_message(&socket);
 
             assert_response_error(&socket.try_clone().unwrap());
         }
@@ -413,10 +392,13 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
             read_verack(socket.try_clone().unwrap());
             write_verack(&socket);
 
-            read_headers(socket.try_clone().unwrap());
-            //write_get_headers(&socket);
-            //write_get_data(&socket);
-            //read_get_data(socket.try_clone().unwrap());
+            read_headers(socket.try_clone().unwrap(), GENESIS_BLOCKHASH.parse().unwrap());
+            write_block_message(&socket);
+
+            let next_hash = "240e8d0a18af05060f7a2ad6c70c4ac97f7b997a256a5949281d863963b7e4d7";
+            read_headers(socket.try_clone().unwrap(), next_hash.parse().unwrap());
+
+            write_block_message(&socket);
         }
     });
 
