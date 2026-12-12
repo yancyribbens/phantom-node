@@ -84,15 +84,14 @@ fn read_get_data(read_stream: TcpStream) {
     }
 }
 
-fn read_headers(read_stream: TcpStream, block_hash: BlockHash) {
+fn read_headers(read_stream: TcpStream, locator_hash: &[BlockHash]) {
     let mut stream_reader = BufReader::new(read_stream);
     let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
 
     let stop_hash: BlockHash = BlockHash::from_slice(&[0; 32]).unwrap();
-    let genesis_block_hash: BlockHash = block_hash;
     let expected_msg = GetHeadersMessage {
         version: INVALID_CB_NO_BAN_VERSION,
-        locator_hashes: vec![genesis_block_hash],
+        locator_hashes: locator_hash.to_vec(),
         stop_hash,
     };
 
@@ -347,7 +346,8 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
             read_verack(socket.try_clone().unwrap());
             write_verack(&socket);
 
-            read_headers(socket.try_clone().unwrap(), GENESIS_BLOCKHASH.parse().unwrap());
+            let genesis_block_hash = GENESIS_BLOCKHASH.parse().unwrap();
+            read_headers(socket.try_clone().unwrap(), &[genesis_block_hash]);
 
             // the first header - note that the genesis block hash is the prev_blockhash. 
             let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
@@ -365,9 +365,39 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
             write_block_message(&socket);
 
             let next_hash = "240e8d0a18af05060f7a2ad6c70c4ac97f7b997a256a5949281d863963b7e4d7";
-            read_headers(socket.try_clone().unwrap(), next_hash.parse().unwrap());
+            let block_hash = next_hash.parse().unwrap();
+            read_headers(socket.try_clone().unwrap(), &[block_hash]);
 
             write_header_message(&socket, vec![]);
+        }
+    });
+
+    (socket, handle)
+}
+
+/// Handles scenario where a node resumes from a none empty state.
+pub fn resume_handler() -> (SocketAddr, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = listener.local_addr().unwrap();
+    panic::set_hook(Box::new(|_| {}));
+
+    let handle = thread::spawn(move || {
+        if let Ok((socket, _)) = listener.accept() {
+            // handshake
+            read_version(socket.try_clone().unwrap());
+            write_version(&socket, INVALID_CB_NO_BAN_VERSION);
+            read_verack(socket.try_clone().unwrap());
+            write_verack(&socket);
+
+            let next_hash = "240e8d0a18af05060f7a2ad6c70c4ac97f7b997a256a5949281d863963b7e4d7";
+            let block_hash = next_hash.parse().unwrap();
+            let mut locator = vec![];
+            locator.push(block_hash);
+
+            let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+            locator.push(genesis_block_hash);
+
+            read_headers(socket.try_clone().unwrap(), &locator);
         }
     });
 
