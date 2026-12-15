@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bitcoin = { version = "0.32", features = ["arbitrary", "rand-std"] }
+bitcoin = { git = "https://github.com/yancyribbens/rust-bitcoin.git", rev = "eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382", features = ["arbitrary", "rand-std"] }

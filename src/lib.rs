@@ -12,7 +12,7 @@ use bitcoin::consensus::{encode, Decodable};
 use bitcoin::secp256k1::rand::Rng;
 use bitcoin::p2p::{self, address, message_network};
 use bitcoin::p2p::message::{NetworkMessage, RawNetworkMessage};
-use bitcoin::p2p::message_blockdata::{GetHeadersMessage, Inventory};
+use bitcoin::p2p::message_blockdata::{BlockLocator, GetHeadersMessage, Inventory};
 
 const GENESIS_BLOCKHASH: &str = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6";
 
@@ -88,10 +88,11 @@ fn read_headers(read_stream: TcpStream, locator_hash: &[BlockHash]) {
     let mut stream_reader = BufReader::new(read_stream);
     let net_msg = RawNetworkMessage::consensus_decode(&mut stream_reader).unwrap();
 
+    let locator = BlockLocator::from(locator_hash.to_vec());
     let stop_hash: BlockHash = BlockHash::from_slice(&[0; 32]).unwrap();
     let expected_msg = GetHeadersMessage {
         version: INVALID_CB_NO_BAN_VERSION,
-        locator_hashes: locator_hash.to_vec(),
+        locator_hashes: locator,
         stop_hash,
     };
 
