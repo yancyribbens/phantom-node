@@ -373,8 +373,7 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
             read_get_data(socket.try_clone().unwrap());
             write_block_message(&socket);
 
-            let next_hash = "240e8d0a18af05060f7a2ad6c70c4ac97f7b997a256a5949281d863963b7e4d7";
-            let block_hash = next_hash.parse().unwrap();
+            let block_hash = first_header.block_hash();
             read_headers(socket.try_clone().unwrap(), &[block_hash]);
 
             write_header_message(&socket, vec![]);
