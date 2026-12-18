@@ -14,10 +14,18 @@ use bitcoin::p2p::{self, address, message_network};
 use bitcoin::p2p::message::{NetworkMessage, RawNetworkMessage};
 use bitcoin::p2p::message_blockdata::{BlockLocator, GetHeadersMessage, Inventory};
 
+use bitcoin::hashes::sha256d;
+
 const GENESIS_BLOCKHASH: &str = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6";
 
 const INVALID_CB_NO_BAN_VERSION: u32 = 70015;
 const WTXID_RELAY_VERSION: u32 = 70016;
+
+fn hash(array: [u8; 32]) -> sha256d::Hash { sha256d::Hash::from_byte_array(array) }
+
+fn block_hash(height: u32) -> BlockHash {
+    BlockHash::from_byte_array(hash([height as u8; 32]).to_byte_array())
+}
 
 fn assert_response_error(read_stream: &TcpStream) {
     // read reply (should disconnect since no handshake proceeded). 
@@ -376,7 +384,7 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-/// Handles scenario where a node resumes from a none empty state.
+/// Handles scenario where a node resumes from a non-empty state.
 pub fn resume_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
@@ -390,8 +398,7 @@ pub fn resume_handler() -> (SocketAddr, JoinHandle<()>) {
             read_verack(socket.try_clone().unwrap());
             write_verack(&socket);
 
-            let next_hash = "240e8d0a18af05060f7a2ad6c70c4ac97f7b997a256a5949281d863963b7e4d7";
-            let block_hash = next_hash.parse().unwrap();
+            let block_hash = block_hash(1); 
             let mut locator = vec![];
             locator.push(block_hash);
 
@@ -405,8 +412,7 @@ pub fn resume_handler() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
-
-/// Performs P2P handshake using protocol version 70016.
+// Performs P2P handshake using protocol version 70016.
 pub fn handshake_wtxid_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
