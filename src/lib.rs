@@ -411,6 +411,62 @@ pub fn resume_handler() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
+// the node sends a block that is stale.
+pub fn resume_from_orphan_handler() -> (SocketAddr, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = listener.local_addr().unwrap();
+    panic::set_hook(Box::new(|_| {}));
+
+    let handle = thread::spawn(move || {
+        if let Ok((socket, _)) = listener.accept() {
+            // handshake
+            read_version(socket.try_clone().unwrap());
+            write_version(&socket, INVALID_CB_NO_BAN_VERSION);
+            read_verack(socket.try_clone().unwrap());
+            write_verack(&socket);
+
+            let block_hash = block_hash(0);
+            let mut locator = vec![];
+            locator.push(block_hash);
+
+            let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+            locator.push(genesis_block_hash);
+
+            // read the orpphan block
+            read_headers(socket.try_clone().unwrap(), &locator);
+
+            // the first header - note that the genesis block hash is the prev_blockhash.
+            let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
+            let first_header = Header {
+                version: Version::TWO,
+                prev_blockhash: genesis_block_hash,
+                merkle_root: TxMerkleNode::all_zeros(),
+                time: 0,
+                bits: CompactTarget::default(),
+                nonce: 0,
+            };
+
+            // respond with block that's not an orphan but has the same parent (genesis block).
+            write_header_message(&socket, vec![first_header]);
+
+            // client requests orphan replacement.
+            read_get_data(socket.try_clone().unwrap());
+
+            // send non-orphan block
+            write_block_message(&socket);
+
+            let block_hash = first_header.block_hash();
+
+            // client asks for next block after non-orphan
+            read_headers(socket.try_clone().unwrap(), &[block_hash]);
+
+            write_header_message(&socket, vec![]);
+        }
+    });
+
+    (socket, handle)
+}
+
 // Performs P2P handshake using protocol version 70016.
 pub fn handshake_wtxid_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
