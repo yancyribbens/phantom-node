@@ -17,9 +17,9 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 [[package]]
 name = "base58ck"
 version = "0.1.101"
-source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382#eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382"
+source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f#4661b80d8812831e348df1196ae999e27734d48f"
 dependencies = [
- "bitcoin_hashes 0.14.101 (git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382)",
+ "bitcoin_hashes 0.14.101 (git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f)",
 ]
 
 [[package]]
@@ -31,14 +31,14 @@ checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
 [[package]]
 name = "bitcoin"
 version = "0.32.103"
-source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382#eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382"
+source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f#4661b80d8812831e348df1196ae999e27734d48f"
 dependencies = [
  "arbitrary",
  "base58ck",
  "bech32",
  "bitcoin-io",
  "bitcoin-units",
- "bitcoin_hashes 0.14.101 (git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382)",
+ "bitcoin_hashes 0.14.101 (git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f)",
  "hex-conservative 0.2.3",
  "hex_lit",
  "secp256k1",
@@ -64,7 +64,7 @@ checksum = "e8bea3a9f0cfece4564e37cb49a38cc245ca5184719e50d7d0dda3268722c4e2"
 [[package]]
 name = "bitcoin-io"
 version = "0.1.101"
-source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382#eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382"
+source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f#4661b80d8812831e348df1196ae999e27734d48f"
 dependencies = [
  "bitcoin-consensus-encoding",
 ]
@@ -72,7 +72,7 @@ dependencies = [
 [[package]]
 name = "bitcoin-units"
 version = "0.1.102"
-source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382#eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382"
+source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f#4661b80d8812831e348df1196ae999e27734d48f"
 dependencies = [
  "arbitrary",
  "bitcoin-consensus-encoding",
@@ -90,7 +90,7 @@ dependencies = [
 [[package]]
 name = "bitcoin_hashes"
 version = "0.14.101"
-source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382#eda1451d580f040ef1d7a1c6ff0cfcc4bc4d4382"
+source = "git+https://github.com/yancyribbens/rust-bitcoin.git?rev=4661b80d8812831e348df1196ae999e27734d48f#4661b80d8812831e348df1196ae999e27734d48f"
 dependencies = [
  "bitcoin-io",
  "hex-conservative 0.2.3",

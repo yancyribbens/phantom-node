@@ -4,10 +4,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::thread::JoinHandle;
 
-use bitcoin::{BlockHash, Network};
+use bitcoin::{Block, BlockHash, Network};
 use bitcoin::hashes::Hash;
-use bitcoin::pow::{CompactTarget}; 
-use bitcoin::blockdata::block::{Block, Header, TxMerkleNode, Version}; 
+use bitcoin::pow::CompactTarget; 
+use bitcoin::blockdata::block::{Header, TxMerkleNode, Version}; 
 use bitcoin::consensus::{encode, Decodable};
 use bitcoin::secp256k1::rand::Rng;
 use bitcoin::p2p::{self, address, message_network};
@@ -139,7 +139,7 @@ fn read_wtxid(read_stream: TcpStream) {
     }
 }
 
-fn write_block_message(mut socket: &TcpStream) {
+fn empty_block() -> Block {
     let genesis_block_hash: BlockHash = GENESIS_BLOCKHASH.parse().unwrap();
     let header = Header {
         version: Version::TWO,
@@ -150,10 +150,13 @@ fn write_block_message(mut socket: &TcpStream) {
         nonce: 0,
     };
 
-    let block = Block {
+    Block {
         header,
         txdata: vec![]
-    };
+    }
+}
+
+fn write_block_message(mut socket: &TcpStream, block: Block) {
     let block_msg = NetworkMessage::Block(block);
     let raw_block_msg = RawNetworkMessage::new(
         bitcoin::Network::Signet.magic(),
@@ -273,7 +276,7 @@ pub fn block_message_before_sending_version() -> (SocketAddr, JoinHandle<()>) {
     let handle = thread::spawn(move || {
         if let Ok((socket, _)) = listener.accept() {
             read_version(socket.try_clone().unwrap());
-            write_block_message(&socket);
+            write_block_message(&socket, empty_block());
 
             assert_response_error(&socket.try_clone().unwrap());
         }
@@ -370,7 +373,7 @@ pub fn ibd_handler() -> (SocketAddr, JoinHandle<()>) {
 
             write_header_message(&socket, vec![first_header]);
             read_get_data(socket.try_clone().unwrap());
-            write_block_message(&socket);
+            write_block_message(&socket, empty_block());
 
             let block_hash = first_header.block_hash();
             read_headers(socket.try_clone().unwrap(), &[block_hash]);
@@ -453,7 +456,7 @@ pub fn resume_from_orphan_handler() -> (SocketAddr, JoinHandle<()>) {
             read_get_data(socket.try_clone().unwrap());
 
             // send non-orphan block
-            write_block_message(&socket);
+            write_block_message(&socket, empty_block());
 
             let block_hash = first_header.block_hash();
 
@@ -467,8 +470,35 @@ pub fn resume_from_orphan_handler() -> (SocketAddr, JoinHandle<()>) {
     (socket, handle)
 }
 
+// the node requests a known block.
+pub fn defined_block_handler(block: bitcoin::blockdata::block::Block) -> (SocketAddr, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = listener.local_addr().unwrap();
+    panic::set_hook(Box::new(|_| {}));
+
+    let handle = thread::spawn(move || {
+        if let Ok((socket, _)) = listener.accept() {
+            read_version(socket.try_clone().unwrap());
+            write_version(&socket, INVALID_CB_NO_BAN_VERSION);
+            read_verack(socket.try_clone().unwrap());
+            write_verack(&socket);
+
+            let genesis_block_hash = GENESIS_BLOCKHASH.parse().unwrap();
+            read_headers(socket.try_clone().unwrap(), &[genesis_block_hash]);
+
+            // respond with block that's not an orphan but has the same parent (genesis block).
+            write_header_message(&socket, vec![block.header]);
+
+            read_get_data(socket.try_clone().unwrap());
+            write_block_message(&socket, block);
+        }
+    });
+
+    (socket, handle)
+}
+
 // the node sends a block that has been orphaned and another block that builds off of it.
-// Phantom node sends a replacement for the orphan block.
+// phantom node sends a replacement for the orphan block.
 pub fn resume_from_multiple_orphan_handler() -> (SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = listener.local_addr().unwrap();
@@ -514,7 +544,7 @@ pub fn resume_from_multiple_orphan_handler() -> (SocketAddr, JoinHandle<()>) {
             read_get_data(socket.try_clone().unwrap());
 
             // send non-orphan block
-            write_block_message(&socket);
+            write_block_message(&socket, empty_block());
 
             let block_hash = first_header.block_hash();
 
